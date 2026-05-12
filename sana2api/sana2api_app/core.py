@@ -209,6 +209,10 @@ def clone_stored_tools_enabled() -> bool:
     return parse_bool(os.environ.get("SANA2API_CLONE_STORED_TOOLS"), default=False)
 
 
+def codex_model_template_slug() -> str:
+    return os.environ.get("SANA2API_CODEX_MODEL_TEMPLATE", "gpt-5.5").strip() or "gpt-5.5"
+
+
 def stepwise_agentic_mode() -> str:
     mode = os.environ.get("SANA2API_STEPWISE_AGENTIC", "auto").strip().lower()
     if mode in {"0", "false", "no", "off", "disable", "disabled"}:
@@ -1040,6 +1044,131 @@ def load_codex_skills() -> list[CodexSkill]:
         CODEX_SKILLS_CACHE_KEY = cache_key
         CODEX_SKILLS_CACHE_VALUE = list(skills)
     return skills
+
+
+def codex_models_json_candidates() -> list[Path]:
+    package_root = Path(__file__).resolve().parent.parent
+    workspace_root = package_root.parent
+    configured = os.environ.get("SANA2API_CODEX_MODELS_JSON", "").strip()
+    candidates: list[Path] = []
+    if configured:
+        candidates.append(Path(configured))
+    candidates.extend(
+        [
+            workspace_root / "codex-main" / "codex-rs" / "models-manager" / "models.json",
+            workspace_root / "codex" / "codex-rs" / "models-manager" / "models.json",
+            package_root / "codex-main" / "codex-rs" / "models-manager" / "models.json",
+            package_root / "codex" / "codex-rs" / "models-manager" / "models.json",
+        ]
+    )
+    return candidates
+
+
+def codex_models_json_path() -> Path | None:
+    for path in codex_models_json_candidates():
+        if path.exists():
+            return path
+    return None
+
+
+def load_codex_model_templates() -> list[dict[str, Any]]:
+    path = codex_models_json_path()
+    if not path:
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    models = data.get("models") if isinstance(data, dict) else None
+    return [model for model in models or [] if isinstance(model, dict)]
+
+
+def fallback_codex_model_template() -> dict[str, Any]:
+    return {
+        "slug": "sana",
+        "display_name": "Sana",
+        "description": "Sana through sana2api, adapted for Codex CLI Responses API tools.",
+        "default_reasoning_level": "medium",
+        "supported_reasoning_levels": [{"effort": "medium", "description": "Default"}],
+        "shell_type": "shell_command",
+        "visibility": "list",
+        "supported_in_api": True,
+        "priority": 0,
+        "additional_speed_tiers": [],
+        "service_tiers": [],
+        "availability_nux": None,
+        "upgrade": None,
+        "base_instructions": "You are Codex. Use the available tools to inspect, edit, and verify files.",
+        "model_messages": None,
+        "supports_reasoning_summaries": False,
+        "default_reasoning_summary": "auto",
+        "support_verbosity": False,
+        "default_verbosity": None,
+        "apply_patch_tool_type": "freeform",
+        "web_search_tool_type": "text",
+        "truncation_policy": {"mode": "tokens", "limit": 10000},
+        "supports_parallel_tool_calls": False,
+        "supports_image_detail_original": False,
+        "context_window": 128000,
+        "max_context_window": 128000,
+        "auto_compact_token_limit": None,
+        "effective_context_window_percent": 95,
+        "experimental_supported_tools": [],
+        "input_modalities": ["text", "image"],
+        "supports_search_tool": False,
+    }
+
+
+def codex_model_template() -> dict[str, Any]:
+    templates = load_codex_model_templates()
+    wanted = codex_model_template_slug()
+    if templates:
+        for template in templates:
+            if str(template.get("slug") or "") == wanted:
+                return template
+        for template in templates:
+            if str(template.get("slug") or "").startswith(wanted):
+                return template
+        return templates[0]
+    return fallback_codex_model_template()
+
+
+def codex_model_info_for_sana(slug: str, display_name: str | None = None) -> dict[str, Any]:
+    template = json.loads(json.dumps(codex_model_template(), ensure_ascii=False))
+    template["slug"] = slug
+    template["display_name"] = display_name or slug
+    template["description"] = "Sana model exposed through sana2api with Codex CLI tool compatibility."
+    template["shell_type"] = "shell_command"
+    template["apply_patch_tool_type"] = "freeform"
+    template["supported_in_api"] = True
+    template["visibility"] = "list"
+    template["priority"] = int(template.get("priority") or 0)
+    template["supports_parallel_tool_calls"] = bool(template.get("supports_parallel_tool_calls", False))
+    template["experimental_supported_tools"] = list(template.get("experimental_supported_tools") or [])
+    template["input_modalities"] = list(template.get("input_modalities") or ["text"])
+    return template
+
+
+def codex_models_response_for_sana(model_ids: list[str]) -> dict[str, Any]:
+    default_model = os.environ.get("SANA_MODEL", "").strip()
+    slugs: list[tuple[str, str]] = [("sana", "Sana")]
+    if default_model:
+        slugs.append((f"sana:{default_model}", f"Sana {default_model}"))
+    for model_id in model_ids:
+        if not model_id:
+            continue
+        slugs.append((model_id, model_id))
+        if not model_id.startswith("sana:"):
+            slugs.append((f"sana:{model_id}", f"Sana {model_id}"))
+
+    models: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for slug, display_name in slugs:
+        if slug in seen:
+            continue
+        seen.add(slug)
+        models.append(codex_model_info_for_sana(slug, display_name))
+    return {"models": models}
 
 
 def skill_trigger_score(skill: CodexSkill, user_text: str) -> int:
@@ -4184,6 +4313,20 @@ def codex_tool_protocol_selftest() -> dict[str, Any]:
         {
             "name": "apply_patch_prompt_adaptation",
             "ok": "freeform custom tool" in apply_patch_adaptation and 'name="apply_patch"' in apply_patch_adaptation,
+        }
+    )
+    model_catalog = codex_models_response_for_sana(["claude-opus-4-7"])
+    sana_model = next((model for model in model_catalog.get("models", []) if model.get("slug") == "sana"), {})
+    checks.append(
+        {
+            "name": "codex_model_catalog_shape",
+            "ok": isinstance(model_catalog.get("models"), list)
+            and bool(model_catalog["models"])
+            and sana_model.get("shell_type") == "shell_command"
+            and sana_model.get("apply_patch_tool_type") == "freeform"
+            and bool(sana_model.get("base_instructions")),
+            "models_json": str(codex_models_json_path()) if codex_models_json_path() else None,
+            "template": codex_model_template_slug(),
         }
     )
 

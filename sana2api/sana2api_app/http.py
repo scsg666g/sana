@@ -121,7 +121,9 @@ class OpenAIProxyHandler(BaseHTTPRequestHandler):
         if not models:
             models.append({"id": default_model, "object": "model", "created": 0, "owned_by": "sana"})
 
-        self._send_json({"object": "list", "data": models})
+        model_ids = [str(model.get("id") or "") for model in models if model.get("id")]
+        codex_catalog = codex_models_response_for_sana(model_ids)
+        self._send_json({"object": "list", "data": models, **codex_catalog})
 
     def handle_debug_tools(self) -> None:
         diagnostics = current_tool_diagnostics()
