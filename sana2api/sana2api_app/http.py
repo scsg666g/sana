@@ -92,7 +92,7 @@ class OpenAIProxyHandler(BaseHTTPRequestHandler):
         workspace_id = get_configured_workspace(self.headers)
         models: list[dict[str, Any]] = []
 
-        if cookie:
+        if cookie and parse_bool(os.environ.get("SANA2API_FETCH_SANA_MODELS"), default=False):
             try:
                 client = SanaClient(cookie=cookie, workspace_id=workspace_id)
                 for model in client.list_models():
