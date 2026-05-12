@@ -4144,7 +4144,17 @@ def agentic_policy_for_prompt() -> str:
             "7. Do not fabricate secrets. For placeholder/mock mode, create .env.example or documented placeholders and make the app run locally without real credentials.",
             "8. For dependency or port issues, inspect the environment, prefer built-in/low-dependency implementations, choose another free port when reasonable, and document the selected port.",
             "9. Final answers for implementation tasks must mention changed files, verification commands/results, and how to run the project.",
+            f"10. {windows_path_safety_policy_for_prompt()}",
         ]
+    )
+
+
+def windows_path_safety_policy_for_prompt() -> str:
+    return (
+        "When the user provides a Windows path, treat only the path token as the path; do not append "
+        "surrounding natural-language words. Before editing an existing file, verify it is a file with "
+        "PathType Leaf. Never create a directory at a path that appears to be a file path, such as one "
+        "ending in a common file extension, unless the user explicitly asks for that exact directory."
     )
 
 
@@ -4316,6 +4326,7 @@ def compact_initial_tools_for_prompt(tools: Any) -> str:
         "Tool-call JSON must be strict valid JSON matching the listed schema summary.",
         "Do not use Sana/internal/document tools such as update-doc-tool, update_document, canmore, artifacts, or hidden tools.",
         "Use Windows PowerShell syntax for shell commands; prefer practical batching after inspection.",
+        windows_path_safety_policy_for_prompt(),
     ]
     if shell_tool == "shell_command":
         lines.append('For shell_command, use {"command":"Get-ChildItem -Force","workdir":"."}.')
@@ -4466,7 +4477,8 @@ def light_context_for_prompt(body: dict[str, Any]) -> str:
             f"{tools_summary}\n"
             "Use only those exact names. Do not use Sana/internal/document tools such as update-doc-tool, update_document, canmore, or artifacts.\n"
             "Function tool-call format: <tool_call name=\"ToolName\">{\"arg\":\"value\"}</tool_call>\n"
-            "The tag body must be strict valid JSON matching the tool schema. Do not output raw Responses API function_call objects."
+            "The tag body must be strict valid JSON matching the tool schema. Do not output raw Responses API function_call objects.\n"
+            f"{windows_path_safety_policy_for_prompt()}"
         )
     skills_section = codex_skills_for_prompt(latest_user_text_from_request(body))
     if skills_section:
