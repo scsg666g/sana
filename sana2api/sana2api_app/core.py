@@ -60,6 +60,8 @@ CODEX_SKILLS_CACHE_VALUE: list["CodexSkill"] = []
 TOOLS_PROMPT_CACHE_LOCK = threading.Lock()
 TOOLS_PROMPT_CACHE: dict[tuple[str, str, int, int, int], str] = {}
 CLIENT_DISCONNECT_EXCEPTIONS = (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)
+CONTINUATION_PROTOCOL_UNCHANGED_MARKER = "Tool protocol unchanged from earlier in this Sana conversation."
+TOOL_RESULT_CONTEXT_MARKER = "Tool result received from the client environment."
 
 
 @dataclass
@@ -183,6 +185,24 @@ def prompt_tools_detail_mode() -> str:
     if mode in {"full", "compact"}:
         return mode
     return "compact"
+
+
+def continuation_protocol_mode() -> str:
+    mode = os.environ.get("SANA2API_CONTINUATION_PROTOCOL_MODE", "auto").strip().lower()
+    if mode in {"compact", "names", "minimal", "auto"}:
+        return mode
+    return "auto"
+
+
+def tool_result_context_mode() -> str:
+    mode = os.environ.get("SANA2API_TOOL_RESULT_CONTEXT_MODE", "auto").strip().lower()
+    if mode in {"compact", "minimal", "auto"}:
+        return mode
+    return "auto"
+
+
+def sana_first_tool_decision_enabled() -> bool:
+    return parse_bool(os.environ.get("SANA2API_SANA_FIRST_TOOL_DECISION"), default=True)
 
 
 def prompt_instructions_limit() -> int:
@@ -2029,6 +2049,109 @@ def retry_prompt_for_empty_tool_call_finish(original_prompt: str) -> str:
     return f"{correction}\n\nRetry context:\n{original_prompt}"
 
 
+def should_retry_minimal_continuation_protocol(
+    body: dict[str, Any],
+    result: SanaResult,
+    prompt: str | None = None,
+) -> bool:
+    if continuation_protocol_mode() != "auto":
+        return False
+    if not prompt or CONTINUATION_PROTOCOL_UNCHANGED_MARKER not in prompt:
+        return False
+    if parse_sana_result_tool_calls(result, body.get("tools")):
+        return False
+    user_text = latest_user_text_from_request(body) or ""
+    if looks_like_agentic_execution_request(user_text):
+        return True
+    normalized_reply = normalize_text_for_match(result.text)
+    if looks_like_planned_file_read(result.text):
+        return True
+    return any(pattern in normalized_reply for pattern in NO_TOOL_ACCESS_PATTERNS)
+
+
+def retry_prompt_for_minimal_continuation_protocol(body: dict[str, Any], original_prompt: str) -> str:
+    detailed_context = detailed_light_context_for_prompt(body)
+    correction = (
+        "Codex tool-call protocol correction for this same turn:\n"
+        "The earlier continuation reminder was intentionally minimal, but this task appears to need executable client tools.\n"
+        "Use the detailed client tool protocol and schemas below. "
+        "If more local information, edits, commands, or verification are needed, emit only parseable tool-call tags with no prose.\n"
+    )
+    if detailed_context:
+        correction = f"{correction}\n\nDetailed client tool protocol:\n{detailed_context}"
+    return f"{correction}\n\nRetry context:\n{original_prompt}"
+
+
+def should_retry_minimal_tool_result_context(
+    body: dict[str, Any],
+    result: SanaResult,
+    prompt: str | None = None,
+) -> bool:
+    if tool_result_context_mode() != "auto":
+        return False
+    if not prompt or TOOL_RESULT_CONTEXT_MARKER not in prompt:
+        return False
+    if parse_sana_result_tool_calls(result, body.get("tools")):
+        return False
+    if should_retry_after_tool_result(body, result.text, prompt):
+        return True
+    user_text = latest_user_text_from_request(body) or ""
+    normalized_reply = normalize_text_for_match(result.text)
+    return looks_like_agentic_execution_request(user_text) and any(
+        pattern in normalized_reply for pattern in NO_TOOL_ACCESS_PATTERNS
+    )
+
+
+def retry_prompt_for_minimal_tool_result_context(body: dict[str, Any], original_prompt: str) -> str:
+    detailed_context = detailed_tool_result_context_for_prompt(body)
+    correction = (
+        "Tool-result handling correction for this same turn:\n"
+        "The previous prompt used a short tool-result reminder, but this turn appears to need stricter continuation rules.\n"
+        "Use the detailed tool-result protocol below. Treat the executed tool output as authoritative. "
+        "If more work is needed, emit only parseable client tool-call tags.\n"
+    )
+    if detailed_context:
+        correction = f"{correction}\n\nDetailed tool-result protocol:\n{detailed_context}"
+    return f"{correction}\n\nRetry context:\n{original_prompt}"
+
+
+def should_retry_sana_first_missing_tool_call(
+    body: dict[str, Any],
+    result: SanaResult,
+    prompt: str | None = None,
+) -> bool:
+    if not sana_first_tool_decision_enabled():
+        return False
+    if not body.get("tools"):
+        return False
+    if parse_sana_result_tool_calls(result, body.get("tools")):
+        return False
+    if str(result.finish_reason or "").lower() in {"tool-calls", "tool_calls", "tool-call", "tool_call"}:
+        return True
+    user_text = latest_user_text_from_request(body) or ""
+    if windows_path_mentions(user_text):
+        return True
+    if looks_like_agentic_execution_request(user_text):
+        return True
+    if looks_like_planned_file_read(result.text):
+        return True
+    normalized_reply = normalize_text_for_match(result.text)
+    return any(pattern in normalized_reply for pattern in NO_TOOL_ACCESS_PATTERNS)
+
+
+def retry_prompt_for_sana_first_missing_tool_call(body: dict[str, Any], original_prompt: str) -> str:
+    details = detailed_light_context_for_prompt(body)
+    correction = (
+        "Tool-decision correction for this same turn:\n"
+        "Decide the next action yourself from the user request and facts. "
+        "If local inspection, file edits, commands, or verification are needed, return only explicit Codex CLI tool-call tags. "
+        "Do not answer with a plan, manual instructions, or a claim that local tools are unavailable when client tools are listed.\n"
+    )
+    if details:
+        correction = f"{correction}\n\nDetailed client tool protocol:\n{details}"
+    return f"{correction}\n\nRetry context:\n{original_prompt}"
+
+
 NO_TOOL_ACCESS_PATTERNS = (
     "i don't have access to a shell tool",
     "i do not have access to a shell tool",
@@ -2054,8 +2177,6 @@ NO_TOOL_ACCESS_PATTERNS = (
 
 
 WINDOWS_PATH_PATTERN = re.compile(r"[A-Za-z]:\\[^\r\n\"'<>|?*]*")
-
-
 def normalize_text_for_match(text: str) -> str:
     return " ".join(str(text or "").lower().split())
 
@@ -2070,13 +2191,75 @@ def extract_windows_path_candidate(text: str) -> str | None:
     match = WINDOWS_PATH_PATTERN.search(text)
     if not match:
         return None
-    return match.group(0).strip().rstrip(" \t,锛?銆?锛?锛?锛?锛?]}锛夈€戙€?")
+    return clean_windows_path_candidate(match.group(0))
 
 
 def clean_windows_path_candidate(path: str | None) -> str | None:
     if not path:
         return None
-    return path.strip().strip("`'\"").rstrip(" \t,`'\"，。；;:：、)]}）】")
+    cleaned = path.strip().strip("`'\"").rstrip(" \t,`'\"，。；;:：、)]}）】")
+    match = re.match(
+        r"(?P<path>.+?\.[A-Za-z0-9]{1,12})(?=$|[^A-Za-z0-9_.\\/\-:]).*",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if match:
+        cleaned = match.group("path")
+    return cleaned or None
+
+
+def windows_path_looks_like_file(path: str | None) -> bool:
+    if not path:
+        return False
+    suffix = Path(path.replace("\\", "/")).suffix.lstrip(".")
+    return bool(re.fullmatch(r"[A-Za-z0-9]{1,12}", suffix or ""))
+
+
+def workspace_target_from_user_path(path: str | None) -> str | None:
+    cleaned = sanitize_creation_path_candidate(path)
+    if not cleaned:
+        return None
+    if windows_path_looks_like_file(cleaned):
+        parent = str(Path(cleaned).parent)
+        return parent if parent and parent != "." else None
+    return cleaned
+
+
+def windows_path_mentions(text: str | None) -> list[dict[str, str]]:
+    mentions: list[dict[str, str]] = []
+    if not text:
+        return mentions
+    for match in WINDOWS_PATH_PATTERN.finditer(text):
+        raw = match.group(0).strip()
+        cleaned = clean_windows_path_candidate(raw) or raw
+        item = {"raw": raw, "path": cleaned}
+        if raw != cleaned and raw.startswith(cleaned):
+            trailing = raw[len(cleaned) :].strip()
+            if trailing:
+                item["trailing_text"] = trailing
+        if windows_path_looks_like_file(cleaned):
+            parent = str(Path(cleaned).parent)
+            if parent and parent != ".":
+                item["containing_directory"] = parent
+        mentions.append(item)
+    return mentions
+
+
+def request_facts_for_prompt(user_text: str | None) -> str:
+    mentions = windows_path_mentions(user_text)
+    if not mentions:
+        return ""
+    lines = [
+        "Request facts parsed by the proxy for disambiguation only:",
+        "Use these as factual hints, not as a substitute for deciding the next tool call yourself.",
+    ]
+    for index, mention in enumerate(mentions[:5], start=1):
+        lines.append(f"{index}. Windows path candidate: {mention['path']}")
+        if mention.get("containing_directory"):
+            lines.append(f"   Containing directory: {mention['containing_directory']}")
+        if mention.get("trailing_text"):
+            lines.append(f"   Text after the path, not part of the path: {mention['trailing_text']}")
+    return "\n".join(lines)
 
 
 def sanitize_creation_path_candidate(path: str | None) -> str | None:
@@ -2105,7 +2288,7 @@ def extract_windows_path(text: str) -> str | None:
     match = WINDOWS_PATH_PATTERN.search(text)
     if not match:
         return None
-    path = match.group(0).strip()
+    path = clean_windows_path_candidate(match.group(0)) or match.group(0).strip()
     path = path.rstrip(" \t,，.。;；:：!！?？)]}）】》")
     if Path(path).exists():
         return path
@@ -2621,7 +2804,7 @@ def task_maturity_label(user_text: str | None) -> str:
 
 
 def agentic_workspace_bootstrap_command(user_text: str, *, stepwise: bool = False) -> str:
-    target_path = sanitize_creation_path_candidate(extract_windows_path_candidate(user_text))
+    target_path = workspace_target_from_user_path(extract_windows_path_candidate(user_text))
     path_expr = shell_path_literal(target_path) if target_path else "'.'"
     if stepwise:
         stage_message = (
@@ -3576,10 +3759,14 @@ def file_repair_inspection_command(user_text: str) -> str | None:
     if not filename:
         return None
     quoted_name = powershell_single_quote(filename)
+    explicit_path = extract_windows_path(user_text)
+    explicit_expr = powershell_single_quote(explicit_path) if explicit_path else "$null"
     return (
         "$ErrorActionPreference='Continue'; "
         f"$name={quoted_name}; "
+        f"$explicit={explicit_expr}; "
         "$matches=@(); "
+        "if ($explicit -and (Test-Path -LiteralPath $explicit -PathType Leaf)) { $matches += (Resolve-Path -LiteralPath $explicit).Path }; "
         "if (Test-Path -LiteralPath $name -PathType Leaf) { $matches += (Resolve-Path -LiteralPath $name).Path }; "
         "Get-ChildItem -LiteralPath . -Recurse -File -Filter $name -ErrorAction SilentlyContinue | "
         "Where-Object { $_.FullName -notmatch '[\\\\/](\\.git|\\.venv|__pycache__|node_modules|target|dist|build)[\\\\/]' } | "
@@ -3728,6 +3915,8 @@ def deterministic_pre_sana_output_items(
     body: dict[str, Any],
     user_text: str | None,
 ) -> list[dict[str, Any]] | None:
+    if sana_first_tool_decision_enabled():
+        return None
     if not tools or not body:
         return None
 
@@ -3841,6 +4030,31 @@ def output_items_from_sana_text(
         tool_calls = parse_sana_tool_calls(text, tools)
     if not tool_calls:
         tool_calls = parse_json_sana_tool_calls(text, tools)
+    if sana_first_tool_decision_enabled():
+        if tool_calls:
+            debug_log(
+                "converted explicit sana tool call",
+                {
+                    "source": source,
+                    "calls": [
+                        {
+                            "name": call.name,
+                            "namespace": call.namespace,
+                            "kind": call.kind,
+                            "arguments": call.arguments,
+                            "call_id": call.call_id,
+                        }
+                        for call in tool_calls
+                    ],
+                    "text": text,
+                },
+            )
+            return [tool_call_output_item(call) for call in tool_calls]
+        if body is not None:
+            exhausted_message = repeated_unverified_agentic_completion_message(text, body, user_text)
+            if exhausted_message:
+                return [message_output_item(openai_id("msg"), exhausted_message)]
+        return [message_output_item(openai_id("msg"), text)]
     if not tool_calls:
         tool_calls = fallback_sana_tool_calls(text, tools)
         source = "fallback"
@@ -4684,6 +4898,13 @@ def compact_tools_for_prompt(tools: Any) -> str:
     return text
 
 
+def compact_tool_names_for_prompt(tools: Any) -> str:
+    names = tool_names_for_prompt(tools)
+    if not names:
+        return ""
+    return "Available client tool names this turn: " + ", ".join(names)
+
+
 def initial_context_for_prompt(body: dict[str, Any]) -> str:
     sections: list[str] = []
     initial_mode = prompt_initial_context_mode()
@@ -4722,7 +4943,7 @@ def initial_context_for_prompt(body: dict[str, Any]) -> str:
     return "\n\n".join(sections)
 
 
-def light_context_for_prompt(body: dict[str, Any]) -> str:
+def detailed_light_context_for_prompt(body: dict[str, Any]) -> str:
     sections: list[str] = []
     tools = body.get("tools")
     tools_summary = compact_tools_for_prompt(tools)
@@ -4746,7 +4967,41 @@ def light_context_for_prompt(body: dict[str, Any]) -> str:
     return "\n\n".join(sections)
 
 
-def tool_result_context_for_prompt(body: dict[str, Any], previous_latest_user_text: str | None = None) -> str:
+def minimal_light_context_for_prompt(body: dict[str, Any]) -> str:
+    sections: list[str] = []
+    tools = body.get("tools")
+    if isinstance(tools, list) and tools:
+        mode = continuation_protocol_mode()
+        if mode == "names":
+            tool_names_text = compact_tool_names_for_prompt(tools)
+            if tool_names_text:
+                sections.append(
+                    f"{CONTINUATION_PROTOCOL_UNCHANGED_MARKER}\n"
+                    f"{tool_names_text}\n"
+                    "Use only those exact names and the previously provided schemas. "
+                    "When a tool is needed, output only Codex CLI tool-call tags with strict valid JSON."
+                )
+        else:
+            sections.append(
+                f"{CONTINUATION_PROTOCOL_UNCHANGED_MARKER}\n"
+                "Use the exact client tool names and schemas already provided for this conversation. "
+                "When a tool is needed, output only Codex CLI tool-call tags with strict valid JSON. "
+                "Do not use Sana/internal/document tools."
+            )
+    for key in ("tool_choice", "parallel_tool_calls"):
+        if key in body and body[key] not in (None, [], {}):
+            sections.append(f"{key}:\n{bounded_text(json_for_prompt(body[key]), prompt_metadata_limit())}")
+    return "\n\n".join(sections)
+
+
+def light_context_for_prompt(body: dict[str, Any]) -> str:
+    mode = continuation_protocol_mode()
+    if mode == "compact":
+        return detailed_light_context_for_prompt(body)
+    return minimal_light_context_for_prompt(body)
+
+
+def detailed_tool_result_context_for_prompt(body: dict[str, Any], previous_latest_user_text: str | None = None) -> str:
     sections: list[str] = [
         "Continue using the existing tool protocol for this conversation.",
         agentic_policy_for_prompt(),
@@ -4769,6 +5024,27 @@ def tool_result_context_for_prompt(body: dict[str, Any], previous_latest_user_te
     if light_context:
         sections.append(light_context)
     return "\n\n".join(sections)
+
+
+def minimal_tool_result_context_for_prompt(body: dict[str, Any], previous_latest_user_text: str | None = None) -> str:
+    sections: list[str] = [
+        TOOL_RESULT_CONTEXT_MARKER,
+        "Treat the executed tool output below as authoritative. "
+        "If more local work is needed, output only Codex CLI tool-call tags using the established protocol. "
+        "If the output is enough, answer briefly.",
+    ]
+    user_text = latest_user_text_from_request(body) or previous_latest_user_text
+    if should_use_stepwise_agentic_mode(None, user_text):
+        sections.append(
+            "Stepwise mode: choose only the next practical phase and wait for the next tool result."
+        )
+    return "\n\n".join(sections)
+
+
+def tool_result_context_for_prompt(body: dict[str, Any], previous_latest_user_text: str | None = None) -> str:
+    if tool_result_context_mode() == "compact":
+        return detailed_tool_result_context_for_prompt(body, previous_latest_user_text)
+    return minimal_tool_result_context_for_prompt(body, previous_latest_user_text)
 
 
 def input_item_text(item: Any, tool_names_by_call_id: dict[str, str] | None = None) -> str:
@@ -5013,12 +5289,15 @@ def extract_prompt(
 ) -> str:
     input_value = request_input_value(body)
     latest_tool_exchange_text: str | None = None
+    latest_user_text_for_facts: str | None = None
 
     if isinstance(input_value, str):
         prompt = input_value
+        latest_user_text_for_facts = input_value.strip() or None
     elif isinstance(input_value, list):
         tool_names = tool_call_names_by_call_id(input_value)
         latest_user_text = find_latest_user_text(input_value)
+        latest_user_text_for_facts = latest_user_text or previous_latest_user_text
         latest_tool_exchange_text = find_latest_tool_exchange_text(input_value)
         if latest_user_only and latest_tool_exchange_text:
             if latest_user_text:
@@ -5043,6 +5322,11 @@ def extract_prompt(
             prompt = "\n\n".join(lines)
     else:
         prompt = content_to_text(input_value)
+        latest_user_text_for_facts = prompt.strip() or None
+
+    request_facts = request_facts_for_prompt(latest_user_text_for_facts)
+    if request_facts:
+        prompt = f"{request_facts}\n\nUser request:\n{prompt}"
 
     context_mode = prompt_context_mode(
         body,
@@ -5144,6 +5428,49 @@ def send_sana_with_retry(
                 "chat_id": context.chat_id,
                 "parent_message_id": context.parent_message_id,
                 "first_text": result.text,
+            },
+        )
+        retry_kwargs = dict(request_kwargs)
+        retry_kwargs["prompt"] = retry_prompt
+        retry_result = client.send_message(**retry_kwargs)
+        return retry_result, True
+    if should_retry_minimal_continuation_protocol(body, result, prompt):
+        retry_prompt = retry_prompt_for_minimal_continuation_protocol(body, prompt)
+        debug_log(
+            "retrying sana with detailed continuation protocol",
+            {
+                "chat_id": context.chat_id,
+                "parent_message_id": context.parent_message_id,
+                "first_text": result.text,
+            },
+        )
+        retry_kwargs = dict(request_kwargs)
+        retry_kwargs["prompt"] = retry_prompt
+        retry_result = client.send_message(**retry_kwargs)
+        return retry_result, True
+    if should_retry_minimal_tool_result_context(body, result, prompt):
+        retry_prompt = retry_prompt_for_minimal_tool_result_context(body, prompt)
+        debug_log(
+            "retrying sana with detailed tool-result context",
+            {
+                "chat_id": context.chat_id,
+                "parent_message_id": context.parent_message_id,
+                "first_text": result.text,
+            },
+        )
+        retry_kwargs = dict(request_kwargs)
+        retry_kwargs["prompt"] = retry_prompt
+        retry_result = client.send_message(**retry_kwargs)
+        return retry_result, True
+    if should_retry_sana_first_missing_tool_call(body, result, prompt):
+        retry_prompt = retry_prompt_for_sana_first_missing_tool_call(body, prompt)
+        debug_log(
+            "retrying sana for explicit tool decision",
+            {
+                "chat_id": context.chat_id,
+                "parent_message_id": context.parent_message_id,
+                "first_text": result.text,
+                "finish_reason": result.finish_reason,
             },
         )
         retry_kwargs = dict(request_kwargs)
