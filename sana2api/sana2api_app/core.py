@@ -201,6 +201,14 @@ def prompt_metadata_limit() -> int:
     return env_int("SANA2API_PROMPT_METADATA_LIMIT", 1200, minimum=0)
 
 
+def tools_prompt_cache_limit() -> int:
+    return env_int("SANA2API_TOOLS_PROMPT_CACHE_LIMIT", 128, minimum=8, maximum=2048)
+
+
+def clone_stored_tools_enabled() -> bool:
+    return parse_bool(os.environ.get("SANA2API_CLONE_STORED_TOOLS"), default=False)
+
+
 def stepwise_agentic_mode() -> str:
     mode = os.environ.get("SANA2API_STEPWISE_AGENTIC", "auto").strip().lower()
     if mode in {"0", "false", "no", "off", "disable", "disabled"}:
@@ -821,6 +829,14 @@ def compact_json(value: Any) -> str:
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True, default=str)
     except TypeError:
         return json.dumps(str(value), ensure_ascii=False)
+
+
+def fast_json_fingerprint(value: Any) -> str:
+    try:
+        raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    except TypeError:
+        raw = json.dumps(str(value), ensure_ascii=False)
+    return hashlib.blake2b(raw.encode("utf-8"), digest_size=16).hexdigest()
 
 
 TOOL_CALL_EVENT_MARKERS = (
@@ -4318,7 +4334,7 @@ def tools_for_prompt(tools: Any) -> str:
         return ""
     cache_key = (
         prompt_tools_detail_mode(),
-        compact_json(tools),
+        fast_json_fingerprint(tools),
         prompt_tool_description_limit(),
         prompt_tool_arguments_limit(),
         prompt_metadata_limit(),
@@ -4332,7 +4348,7 @@ def tools_for_prompt(tools: Any) -> str:
     else:
         text = compact_initial_tools_for_prompt(tools)
     with TOOLS_PROMPT_CACHE_LOCK:
-        if len(TOOLS_PROMPT_CACHE) >= 32:
+        if len(TOOLS_PROMPT_CACHE) >= tools_prompt_cache_limit():
             TOOLS_PROMPT_CACHE.clear()
         TOOLS_PROMPT_CACHE[cache_key] = text
     return text
@@ -4341,7 +4357,7 @@ def tools_for_prompt(tools: Any) -> str:
 def tools_signature(tools: Any) -> str:
     if not isinstance(tools, list):
         return ""
-    return compact_json(tools)
+    return fast_json_fingerprint(tools)
 
 
 def clone_tools(tools: Any) -> Any | None:
@@ -4381,7 +4397,7 @@ def compact_tools_for_prompt(tools: Any) -> str:
         return ""
     cache_key = (
         "compact_summary",
-        compact_json(tools),
+        fast_json_fingerprint(tools),
         prompt_tool_description_limit(),
         prompt_tool_arguments_limit(),
         prompt_metadata_limit(),
@@ -4395,7 +4411,7 @@ def compact_tools_for_prompt(tools: Any) -> str:
         lines.append(compact_tool_for_prompt(tool, index))
     text = "\n".join(lines)
     with TOOLS_PROMPT_CACHE_LOCK:
-        if len(TOOLS_PROMPT_CACHE) >= 32:
+        if len(TOOLS_PROMPT_CACHE) >= tools_prompt_cache_limit():
             TOOLS_PROMPT_CACHE.clear()
         TOOLS_PROMPT_CACHE[cache_key] = text
     return text
@@ -4774,15 +4790,16 @@ def extract_prompt(
     if context_text:
         label = "Conversation" if context_mode == "full" else "Current turn"
         prompt = f"{context_text}\n\n{label}:\n{prompt}"
-    debug_log(
-        "prompt context mode",
-        {
-            "mode": context_mode,
-            "include_initial_context": include_initial_context,
-            "has_tool_exchange": bool(latest_tool_exchange_text) if isinstance(input_value, list) else False,
-            "tools_changed": tools_signature(body.get("tools")) != (previous_tools_signature or ""),
-        },
-    )
+    if debug_enabled():
+        debug_log(
+            "prompt context mode",
+            {
+                "mode": context_mode,
+                "include_initial_context": include_initial_context,
+                "has_tool_exchange": bool(latest_tool_exchange_text) if isinstance(input_value, list) else False,
+                "tools_changed": tools_signature(body.get("tools")) != (previous_tools_signature or ""),
+            },
+        )
 
     prompt = prompt.strip()
     if not prompt:
@@ -4986,7 +5003,7 @@ def store_response_state(
             model=model,
             created_at=created_at or int(time.time()),
             tools_signature=tools_signature_value,
-            tools=clone_tools(tools_value),
+            tools=clone_tools(tools_value) if clone_stored_tools_enabled() else tools_value,
             latest_user_text=latest_user_text,
         )
         RESPONSE_STORE[response_id] = stored
