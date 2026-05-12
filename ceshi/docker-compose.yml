@@ -1,0 +1,75 @@
+version: "3.8"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: vms-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-changeMe_root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-vms}
+      MYSQL_USER: ${MYSQL_USER:-vms}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-changeMe_app}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - vms-mysql-data:/var/lib/mysql
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: vms-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - vms-redis-data:/data
+
+  server:
+    build:
+      context: ./vms-server
+    container_name: vms-server
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-vms}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_USER:-vms}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:-changeMe_app}
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      VMS_JWT_SECRET: ${JWT_SECRET:-please-change-this-to-a-long-random-string-at-least-32-bytes}
+      VMS_JWT_ACCESS_EXPIRE_SECONDS: ${JWT_ACCESS_EXPIRE_SECONDS:-7200}
+      VMS_JWT_REFRESH_EXPIRE_SECONDS: ${JWT_REFRESH_EXPIRE_SECONDS:-604800}
+    ports:
+      - "${APP_PORT:-8080}:8080"
+
+  web:
+    image: nginx:1.24-alpine
+    container_name: vms-web
+    restart: unless-stopped
+    depends_on:
+      - server
+    volumes:
+      - ./vms-web/dist:/usr/share/nginx/html:ro
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "${WEB_PORT:-80}:80"
+
+volumes:
+  vms-mysql-data:
+  vms-redis-data:

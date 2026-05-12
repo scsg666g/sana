@@ -1,0 +1,4 @@
+127.0.0.1 - - [12/May/2026 09:31:06] "GET /v1/health HTTP/1.1" 200 -
+127.0.0.1 - - [12/May/2026 09:31:06] "GET /v1/debug/selftest HTTP/1.1" 200 -
+127.0.0.1 - - [12/May/2026 09:31:18] "GET /v1/health HTTP/1.1" 200 -
+127.0.0.1 - - [12/May/2026 09:31:18] "GET /v1/debug/selftest HTTP/1.1" 200 -
