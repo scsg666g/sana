@@ -139,6 +139,7 @@ class OpenAIProxyHandler(BaseHTTPRequestHandler):
                 "continuation_protocol_mode": continuation_protocol_mode(),
                 "tool_result_context_mode": tool_result_context_mode(),
                 "sana_first_tool_decision_enabled": sana_first_tool_decision_enabled(),
+                "sana_first_retry_mode": sana_first_retry_mode(),
                 "codex_skills_enabled": codex_skills_enabled(),
                 "codex_skills_dir": str(codex_skills_dir()),
                 "codex_skill_count": len(load_codex_skills()),

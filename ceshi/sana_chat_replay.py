@@ -26,7 +26,7 @@ from typing import Any, Iterator
 
 
 BASE_URL = "https://sana.ai"
-DEFAULT_WORKSPACE_ID = "V4Tmyc6MTjbt"
+DEFAULT_WORKSPACE_ID = ""
 DEFAULT_TIMEOUT = 60
 STREAM_TIMEOUT = 120
 ID_ALPHABET = string.ascii_letters + string.digits

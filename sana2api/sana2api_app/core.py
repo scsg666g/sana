@@ -205,6 +205,17 @@ def sana_first_tool_decision_enabled() -> bool:
     return parse_bool(os.environ.get("SANA2API_SANA_FIRST_TOOL_DECISION"), default=True)
 
 
+def sana_first_retry_mode() -> str:
+    mode = os.environ.get("SANA2API_SANA_FIRST_RETRY_MODE", "protocol_only").strip().lower()
+    if mode in {"auto", "protocol_only", "off"}:
+        return mode
+    return "protocol_only"
+
+
+def sana_first_protocol_only_retry_enabled() -> bool:
+    return sana_first_tool_decision_enabled() and sana_first_retry_mode() == "protocol_only"
+
+
 def prompt_instructions_limit() -> int:
     return env_int("SANA2API_PROMPT_INSTRUCTIONS_LIMIT", 1800, minimum=0)
 
@@ -1981,6 +1992,8 @@ def looks_like_setup_only_shell_command(command: str) -> bool:
 
 
 def should_retry_setup_only_tool_calls(body: dict[str, Any], text: str, prompt: str | None = None) -> bool:
+    if sana_first_protocol_only_retry_enabled():
+        return False
     if not agentic_task_fallback_enabled():
         return False
     user_text = prompt or latest_user_text_from_request(body) or ""
@@ -2049,11 +2062,34 @@ def retry_prompt_for_empty_tool_call_finish(original_prompt: str) -> str:
     return f"{correction}\n\nRetry context:\n{original_prompt}"
 
 
+def result_looks_like_malformed_tool_protocol(result: SanaResult, tools: Any) -> bool:
+    if parse_sana_result_tool_calls(result, tools):
+        return False
+    if str(result.finish_reason or "").lower() in {"tool-calls", "tool_calls", "tool-call", "tool_call"}:
+        return True
+    compact = re.sub(r"\s+", "", str(result.text or "").lower())
+    protocol_markers = (
+        "<tool_call",
+        "</tool_call",
+        "<custom_tool_call",
+        "</custom_tool_call",
+        '"type":"function_call"',
+        '"type":"custom_tool_call"',
+        '"function_call"',
+        '"tool_calls"',
+        "response.function_call",
+        "response.custom_tool_call",
+    )
+    return any(marker in compact for marker in protocol_markers)
+
+
 def should_retry_minimal_continuation_protocol(
     body: dict[str, Any],
     result: SanaResult,
     prompt: str | None = None,
 ) -> bool:
+    if sana_first_protocol_only_retry_enabled():
+        return False
     if continuation_protocol_mode() != "auto":
         return False
     if not prompt or CONTINUATION_PROTOCOL_UNCHANGED_MARKER not in prompt:
@@ -2087,6 +2123,8 @@ def should_retry_minimal_tool_result_context(
     result: SanaResult,
     prompt: str | None = None,
 ) -> bool:
+    if sana_first_protocol_only_retry_enabled():
+        return False
     if tool_result_context_mode() != "auto":
         return False
     if not prompt or TOOL_RESULT_CONTEXT_MARKER not in prompt:
@@ -2122,10 +2160,14 @@ def should_retry_sana_first_missing_tool_call(
 ) -> bool:
     if not sana_first_tool_decision_enabled():
         return False
+    if sana_first_retry_mode() == "off":
+        return False
     if not body.get("tools"):
         return False
     if parse_sana_result_tool_calls(result, body.get("tools")):
         return False
+    if sana_first_retry_mode() == "protocol_only":
+        return result_looks_like_malformed_tool_protocol(result, body.get("tools"))
     if str(result.finish_reason or "").lower() in {"tool-calls", "tool_calls", "tool-call", "tool_call"}:
         return True
     user_text = latest_user_text_from_request(body) or ""
@@ -5197,6 +5239,8 @@ def agentic_completion_claim(text: str) -> bool:
 
 
 def should_retry_after_tool_result(body: dict[str, Any], text: str, prompt: str | None = None) -> bool:
+    if sana_first_protocol_only_retry_enabled():
+        return False
     input_value = request_input_value(body)
     if not isinstance(input_value, list):
         return False
