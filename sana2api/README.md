@@ -38,11 +38,16 @@ python .\sana2api\server.py --host 127.0.0.1 --port 8000
 ```env
 SANA2API_INITIAL_CONTEXT_MODE=compact
 SANA2API_TOOLS_DETAIL_MODE=compact
+SANA2API_CONTINUATION_PROTOCOL_MODE=auto
+SANA2API_TOOL_RESULT_CONTEXT_MODE=auto
+SANA2API_SANA_FIRST_TOOL_DECISION=true
+SANA2API_SANA_FIRST_RETRY_MODE=protocol_only
 SANA2API_PROMPT_INSTRUCTIONS_LIMIT=1800
 SANA2API_PROMPT_TOOL_DESCRIPTION_LIMIT=180
 SANA2API_PROMPT_TOOL_ARGUMENTS_LIMIT=8
 SANA2API_PROMPT_METADATA_LIMIT=1200
 SANA2API_PROMPT_TOOL_OUTPUT_LIMIT=12000
+SANA2API_PROMPT_TOOL_EXCHANGE_LIMIT=24000
 SANA2API_STEPWISE_AGENTIC=auto
 SANA2API_STEPWISE_AGENTIC_SCORE=3
 SANA2API_STEPWISE_AGENTIC_TEXT_LIMIT=160
@@ -58,6 +63,10 @@ SANA2API_STEPWISE_AGENTIC=off
 ```
 
 `SANA2API_STEPWISE_AGENTIC=auto` 会对较复杂的自动化任务先返回本地侦察工具调用，再把压缩后的工具结果交给 Sana 继续下一小阶段，避免大需求一开始就让 Sana 一次性理解、规划和输出所有工具调用。
+
+默认的 `SANA2API_SANA_FIRST_TOOL_DECISION=true` 表示由 Sana 自己判断是否需要返回 `<tool_call ...>`；代理只做工具协议说明、路径等事实拆分和格式转换。`SANA2API_SANA_FIRST_RETRY_MODE=protocol_only` 只在工具调用协议明显坏掉时重试；命令失败、文件不存在、编译错误、测试失败等真实工具结果会直接传回 Sana，让 Sana 下一轮继续判断。
+
+工具输出会在发回 Sana 前智能压缩：优先保留错误、traceback、退出码、路径、写入/验证标记和输出头尾，长列表中间部分会省略。可用 `SANA2API_PROMPT_TOOL_OUTPUT_LIMIT` 控制单次工具输出预算，用 `SANA2API_PROMPT_TOOL_EXCHANGE_LIMIT` 控制一轮工具调用和结果的总预算。
 
 针对 Codex CLI 兼容，代理会自动优先读取同级 `codex-main\.codex\skills`，也支持用 `SANA2API_CODEX_SKILLS_DIR` 指定路径。工具调用解析同时兼容 XML 标签、JSON 工具调用、Responses API `output` items，以及 `response.function_call_arguments.*` / `response.custom_tool_call_input.*` 分片事件；`SANA2API_TOOL_CALL_EVENT_LIMIT` 控制最多保留多少条疑似工具调用事件用于重组。
 

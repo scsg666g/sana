@@ -740,38 +740,109 @@ def compact_tool_output_text(text: str) -> str:
         return cleaned
     lines = cleaned.splitlines()
     important_markers = (
+        "abort",
+        "assert",
+        "cannot",
+        "denied",
         "error",
         "exception",
-        "traceback",
+        "exit code",
         "failed",
         "failure",
-        "exit code",
+        "fatal",
+        "file not found",
+        "not recognized",
+        "permission",
+        "syntaxerror",
+        "traceback",
+        "warning",
+        "no such file",
+        "找不到",
+        "错误",
+        "异常",
+        "失败",
+        "拒绝",
+        "权限",
+        "不存在",
+    )
+    context_markers = (
+        "---",
+        "changed",
+        "created",
+        "failed",
+        "full_name",
+        "length",
+        "modified",
+        "path",
+        "target:",
+        "workspace:",
         "wrote_file",
         "write_complete",
         "verify_ok",
         "project_created",
-        "workspace:",
         "top-level entries:",
         "files:",
-        "target:",
-        "warning",
     )
-    selected: list[str] = []
-    head_budget = max(20, min(60, limit // 80 or 20))
-    tail_budget = max(20, min(60, limit // 80 or 20))
-    selected.extend(lines[:head_budget])
-    for line in lines[head_budget:-tail_budget if tail_budget else None]:
+
+    selected_indexes: set[int] = set()
+
+    def add_window(index: int, before: int = 2, after: int = 4) -> None:
+        start = max(0, index - before)
+        end = min(len(lines), index + after + 1)
+        for line_index in range(start, end):
+            selected_indexes.add(line_index)
+
+    head_count = max(8, min(30, limit // 220 or 8))
+    tail_count = max(10, min(40, limit // 180 or 10))
+    for index in range(min(head_count, len(lines))):
+        selected_indexes.add(index)
+    for index in range(max(0, len(lines) - tail_count), len(lines)):
+        selected_indexes.add(index)
+
+    for index, line in enumerate(lines):
         lowered = line.lower()
         if any(marker in lowered for marker in important_markers):
-            selected.append(line)
-    if tail_budget:
-        selected.extend(lines[-tail_budget:])
-    compacted = "\n".join(selected).strip()
-    if not compacted:
-        compacted = cleaned[:limit]
+            add_window(index, before=3, after=8)
+        elif any(marker in lowered for marker in context_markers):
+            add_window(index, before=1, after=2)
+
+    path_pattern = re.compile(r"([A-Za-z]:\\|[\\/])|(\.[A-Za-z0-9]{1,12}\b)")
+    for index, line in enumerate(lines):
+        if path_pattern.search(line):
+            add_window(index, before=1, after=1)
+
+    selected: list[str] = []
+    last_index: int | None = None
+    omitted_lines = 0
+    for index in sorted(selected_indexes):
+        if last_index is not None and index > last_index + 1:
+            gap = index - last_index - 1
+            omitted_lines += gap
+            selected.append(f"... <omitted {gap} lines>")
+        selected.append(lines[index])
+        last_index = index
+
+    compacted = "\n".join(selected).strip() or cleaned[:limit]
     if len(compacted) > limit:
-        compacted = f"{compacted[:limit]}... <truncated {len(compacted) - limit} chars>"
-    return f"{compacted}\n... <omitted {max(0, len(cleaned) - len(compacted))} chars>"
+        middle_marker = "\n... <middle truncated> ...\n"
+        footer = f"\n... <tool output compacted from {len(cleaned)} chars; omitted lines: {omitted_lines}>"
+        available = max(0, limit - len(middle_marker) - len(footer))
+        if available <= 0:
+            return compacted[:limit]
+        head_chars = int(available * 0.7)
+        tail_chars = available - head_chars
+        compacted = (
+            f"{compacted[:head_chars]}"
+            f"{middle_marker}"
+            f"{compacted[-tail_chars:] if tail_chars else ''}"
+            f"{footer}"
+        ).strip()
+    else:
+        compacted = (
+            f"{compacted}\n"
+            f"... <tool output compacted from {len(cleaned)} chars; omitted lines: {omitted_lines}>"
+        )
+    return compacted
 
 
 def compact_tool_exchange_text(text: str) -> str:
