@@ -432,6 +432,10 @@ def normalize_sana_model(model: str | None) -> str | None:
         prefix, candidate = value.split(":", 1)
         if prefix and candidate and re.fullmatch(r"[A-Za-z0-9_.-]+", prefix):
             return candidate
+    # Codex model template names are proxy metadata, not Sana languageModel ids.
+    # Keep them usable in Codex UI by mapping them to the configured Sana default.
+    if re.fullmatch(r"gpt-\d+(?:\.\d+)?(?:-codex)?", value, re.IGNORECASE):
+        return None
     return value
 
 

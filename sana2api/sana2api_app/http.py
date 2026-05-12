@@ -118,7 +118,7 @@ class OpenAIProxyHandler(BaseHTTPRequestHandler):
                     models.append({"id": model_id, "object": "model", "created": 0, "owned_by": "sana"})
 
         default_model = os.environ.get("SANA_MODEL") or "sana"
-        if not models:
+        if default_model and not any(model["id"] == default_model for model in models):
             models.append({"id": default_model, "object": "model", "created": 0, "owned_by": "sana"})
 
         model_ids = [str(model.get("id") or "") for model in models if model.get("id")]
