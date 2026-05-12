@@ -1649,6 +1649,67 @@ def shell_tool_arguments(tool_name: str, command: str) -> str:
     )
 
 
+def tool_type_by_name(tools: Any, name: str) -> str | None:
+    if not isinstance(tools, list):
+        return None
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        tool_type = str(tool.get("type") or "function")
+        tool_name = tool.get("name") or tool.get("function", {}).get("name")
+        if tool_name == name:
+            return tool_type
+        if tool_type == "namespace":
+            namespace = str(tool.get("name") or "")
+            for nested in tool.get("tools") or []:
+                if not isinstance(nested, dict):
+                    continue
+                nested_name = nested.get("name") or nested.get("function", {}).get("name")
+                if nested_name == name or f"{namespace}.{nested_name}" == name:
+                    return str(nested.get("type") or "function")
+    return None
+
+
+def codex_tool_adaptation_for_prompt(tools: Any) -> str:
+    names = available_tool_names(tools)
+    if not names:
+        return ""
+    lines = ["Codex CLI tool adaptation for this turn:"]
+    shell_tool = preferred_shell_tool_name(tools)
+    apply_patch_type = tool_type_by_name(tools, "apply_patch")
+    if shell_tool:
+        if shell_tool == "shell_command":
+            lines.append(
+                '- Shell syntax: <tool_call name="shell_command">{"command":"PowerShell command","workdir":"d:\\\\sana","timeout_ms":100000}</tool_call>'
+            )
+        else:
+            lines.append(
+                f'- Shell syntax: <tool_call name="{shell_tool}">{{"command":["powershell.exe","-NoProfile","-Command","PowerShell command"],"workdir":"d:\\\\sana","timeout_ms":100000}}</tool_call>'
+            )
+        lines.append(
+            "- For file edits through shell, write files directly with PowerShell, then run a verification command in the same or next tool call."
+        )
+        lines.append("- Successful write commands should print WROTE_FILE:<path> and VERIFY_OK so the proxy can summarize completion.")
+    if apply_patch_type:
+        if apply_patch_type == "custom":
+            lines.append(
+                '- apply_patch is available as a freeform custom tool: <custom_tool_call name="apply_patch">*** Begin Patch\\n...\\n*** End Patch</custom_tool_call>'
+            )
+        else:
+            lines.append(
+                '- apply_patch is available as a function tool: <tool_call name="apply_patch">{"patch":"*** Begin Patch\\n...\\n*** End Patch"}</tool_call>'
+            )
+        lines.append("- Prefer apply_patch for focused file edits; use shell for generated files, broad scripted edits, and verification.")
+    elif shell_tool:
+        lines.append("- apply_patch is NOT listed this turn. Do not emit apply_patch. Use the listed shell tool for all file edits.")
+    if has_tool(tools, "update_plan"):
+        lines.append("- update_plan is only for progress tracking; it does not inspect, edit, run, or verify files.")
+    if any(has_tool(tools, name) for name in ("spawn_agent", "send_input", "resume_agent", "wait_agent", "close_agent")):
+        lines.append("- Delegation tools are optional and should not replace shell/apply_patch for direct file work.")
+    lines.append("- Never answer implementation requests with copy/save instructions when a shell or apply_patch tool is listed.")
+    return "\n".join(lines)
+
+
 def fallback_tool_call_enabled() -> bool:
     return parse_bool(os.environ.get("SANA2API_TOOL_FALLBACK"), default=True)
 
@@ -4083,6 +4144,48 @@ def codex_tool_protocol_selftest() -> dict[str, Any]:
         ),
         expected_type="custom_tool_call",
     )
+    shell_only_tools = [
+        {
+            "type": "function",
+            "name": "shell",
+            "description": "Runs a shell command.",
+            "parameters": {"type": "object", "properties": {"command": {"type": "array"}}},
+        },
+        {"type": "function", "name": "update_plan"},
+    ]
+    record(
+        "shell_only_alias_resolution",
+        parse_sana_tool_calls('<tool_call name="shell_command">{"command":"Get-Location"}</tool_call>', shell_only_tools),
+    )
+    shell_only_item = output_items_from_sana_text(
+        '<tool_call name="shell">{"command":["powershell.exe","-NoProfile","-Command","Get-Date"]}</tool_call>',
+        shell_only_tools,
+    )[0]
+    checks.append(
+        {
+            "name": "shell_only_output_shape",
+            "ok": shell_only_item.get("type") == "function_call"
+            and shell_only_item.get("name") == "shell"
+            and isinstance(shell_only_item.get("arguments"), str),
+            "item_type": shell_only_item.get("type"),
+            "tool_name": shell_only_item.get("name"),
+            "call_id": shell_only_item.get("call_id"),
+        }
+    )
+    shell_only_adaptation = codex_tool_adaptation_for_prompt(shell_only_tools)
+    checks.append(
+        {
+            "name": "shell_only_prompt_adaptation",
+            "ok": "apply_patch is NOT listed" in shell_only_adaptation and 'name="shell"' in shell_only_adaptation,
+        }
+    )
+    apply_patch_adaptation = codex_tool_adaptation_for_prompt(tools)
+    checks.append(
+        {
+            "name": "apply_patch_prompt_adaptation",
+            "ok": "freeform custom tool" in apply_patch_adaptation and 'name="apply_patch"' in apply_patch_adaptation,
+        }
+    )
 
     response = make_response_object(
         response_id="resp_selftest",
@@ -4294,6 +4397,9 @@ def full_tools_for_prompt(tools: Any) -> str:
         "If you use PowerShell here-strings, the opener @' or @\" and the closer '@ or \"@ must each be alone on their own line.",
         "Available tools:",
     ]
+    adaptation = codex_tool_adaptation_for_prompt(tools)
+    if adaptation:
+        lines.insert(-1, adaptation)
     if shell_tool == "shell_command":
         lines.insert(
             -1,
@@ -4328,6 +4434,9 @@ def compact_initial_tools_for_prompt(tools: Any) -> str:
         "Use Windows PowerShell syntax for shell commands; prefer practical batching after inspection.",
         windows_path_safety_policy_for_prompt(),
     ]
+    adaptation = codex_tool_adaptation_for_prompt(tools)
+    if adaptation:
+        lines.append(adaptation)
     if shell_tool == "shell_command":
         lines.append('For shell_command, use {"command":"Get-ChildItem -Force","workdir":"."}.')
     elif shell_tool:
@@ -4478,6 +4587,7 @@ def light_context_for_prompt(body: dict[str, Any]) -> str:
             "Use only those exact names. Do not use Sana/internal/document tools such as update-doc-tool, update_document, canmore, or artifacts.\n"
             "Function tool-call format: <tool_call name=\"ToolName\">{\"arg\":\"value\"}</tool_call>\n"
             "The tag body must be strict valid JSON matching the tool schema. Do not output raw Responses API function_call objects.\n"
+            f"{codex_tool_adaptation_for_prompt(tools)}\n"
             f"{windows_path_safety_policy_for_prompt()}"
         )
     skills_section = codex_skills_for_prompt(latest_user_text_from_request(body))
