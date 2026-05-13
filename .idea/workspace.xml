@@ -4,12 +4,8 @@
     <option name="autoReloadType" value="ALL" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="28d18c03-315a-4883-be3c-4053ab2b0d6e" name="更改" comment="修正">
-      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/main.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/sana2api/.env" beforeDir="false" afterPath="$PROJECT_DIR$/sana2api/.env" afterDir="false" />
+    <list default="true" id="28d18c03-315a-4883-be3c-4053ab2b0d6e" name="更改" comment="正式版1">
       <change beforePath="$PROJECT_DIR$/sana2api/sana2api_app/core.py" beforeDir="false" afterPath="$PROJECT_DIR$/sana2api/sana2api_app/core.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/sana2api/sana2api_app/http.py" beforeDir="false" afterPath="$PROJECT_DIR$/sana2api/sana2api_app/http.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -32,18 +28,18 @@
     </option>
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
-  <component name="GitHubPullRequestSearchHistory"><![CDATA[{
-  "lastFilter": {
-    "state": "OPEN",
-    "assignee": "scsg666g"
+  <component name="GitHubPullRequestSearchHistory">{
+  &quot;lastFilter&quot;: {
+    &quot;state&quot;: &quot;OPEN&quot;,
+    &quot;assignee&quot;: &quot;scsg666g&quot;
   }
-}]]></component>
-  <component name="GithubPullRequestsUISettings"><![CDATA[{
-  "selectedUrlAndAccountId": {
-    "url": "https://github.com/scsg666g/sana-nx.git",
-    "accountId": "8ddaa302-a426-4353-b1be-6419f4d59e58"
+}</component>
+  <component name="GithubPullRequestsUISettings">{
+  &quot;selectedUrlAndAccountId&quot;: {
+    &quot;url&quot;: &quot;https://github.com/scsg666g/sana-nx.git&quot;,
+    &quot;accountId&quot;: &quot;8ddaa302-a426-4353-b1be-6419f4d59e58&quot;
   }
-}]]></component>
+}</component>
   <component name="ProjectColorInfo">{
   &quot;associatedIndex&quot;: 7,
   &quot;fromUser&quot;: false
@@ -58,6 +54,7 @@
     "ModuleVcsDetector.initialDetectionPerformed": "true",
     "PowerShell.Activate.ps1.executor": "Run",
     "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.git.unshallow": "true",
     "RunOnceActivity.typescript.service.memoryLimit.init": "true",
     "SHARE_PROJECT_CONFIGURATION_FILES": "true",
     "codeWithMe.voiceChat.enabledByDefault": "false",
@@ -91,6 +88,7 @@
       <workItem from="1778205992325" duration="19772000" />
       <workItem from="1778286423874" duration="5571000" />
       <workItem from="1778562930520" duration="2415000" />
+      <workItem from="1778640650599" duration="676000" />
     </task>
     <task id="LOCAL-00001" summary="修正">
       <option name="closed" value="true" />
@@ -100,7 +98,15 @@
       <option name="project" value="LOCAL" />
       <updated>1778563054744</updated>
     </task>
-    <option name="localTasksCounter" value="2" />
+    <task id="LOCAL-00002" summary="正式版1">
+      <option name="closed" value="true" />
+      <created>1778640690617</created>
+      <option name="number" value="00002" />
+      <option name="presentableId" value="LOCAL-00002" />
+      <option name="project" value="LOCAL" />
+      <updated>1778640690617</updated>
+    </task>
+    <option name="localTasksCounter" value="3" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -108,6 +114,7 @@
   </component>
   <component name="VcsManagerConfiguration">
     <MESSAGE value="修正" />
-    <option name="LAST_COMMIT_MESSAGE" value="修正" />
+    <MESSAGE value="正式版1" />
+    <option name="LAST_COMMIT_MESSAGE" value="正式版1" />
   </component>
 </project>

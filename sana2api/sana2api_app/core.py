@@ -45,7 +45,16 @@ DEFAULT_USER_AGENT = (
 SERVER_STARTED_AT = int(time.time())
 SERVER_STARTED_AT_ISO = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 SERVER_PID = os.getpid()
-SERVER_CODE_VERSION = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:12]
+
+
+def server_code_version() -> str:
+    try:
+        return hashlib.sha1(Path(__file__).read_bytes()).hexdigest()[:12]
+    except OSError:
+        return hashlib.sha1(f"{__name__}:{SANA_BASE_URL}".encode("utf-8")).hexdigest()[:12]
+
+
+SERVER_CODE_VERSION = server_code_version()
 
 RESPONSE_STORE_LOCK = threading.Lock()
 RESPONSE_STORE: dict[str, "StoredResponse"] = {}
